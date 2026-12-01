@@ -728,6 +728,8 @@ Existing installations can add individual settings to `plugins/Core/config.yml`.
 
 `world_rules.lobby` applies to the configured lobby and `world_rules.other` applies to the remaining worlds at startup. Use `world_rules.worlds.<world>` for exact world names. Set `enabled: false` on `world_rules` to leave all rules to Paper. The same option on one named world skips that world. A named profile can set `inherit: false` to apply just its own difficulty and gamerules. For a single inherited value, `inherit` leaves the world's current setting in place. Set `apply_on_world_load: true` if the policy should also apply to worlds loaded later.
 
+Use legacy gamerule names such as `doDaylightCycle` or their Minecraft 1.21.11 namespaced equivalents such as `minecraft:advance_time`. Either spelling can override a profile setting or use `inherit` to leave the rule at its current value.
+
 ```yaml
 world_rules:
   worlds:

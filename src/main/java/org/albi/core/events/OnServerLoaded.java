@@ -46,12 +46,12 @@ public final class OnServerLoaded implements Listener {
         var override = config.getConfigurationSection("world_rules.worlds." + world.getName());
         if (override != null && !override.getBoolean("enabled", true)) return;
 
-        Map<String, Object> rules = new LinkedHashMap<>();
+        Map<String, WorldGameRules.Setting> rules = new LinkedHashMap<>();
         String difficulty = null;
         if ((override == null || override.getBoolean("inherit", true))
                 && (profile == null || profile.getBoolean("enabled", true))) {
             if (profile == null || profile.getBoolean("inherit_defaults", true)) {
-                rules.putAll(lobby ? LOBBY_RULES : OTHER_RULES);
+                WorldGameRules.merge(rules, lobby ? LOBBY_RULES : OTHER_RULES);
                 if (!lobby) difficulty = "HARD";
             }
             if (profile != null) difficulty = profile.getString("difficulty", difficulty);
@@ -60,16 +60,13 @@ public final class OnServerLoaded implements Listener {
         if (override != null) difficulty = override.getString("difficulty", difficulty);
         addRules(rules, override);
         setDifficulty(world, difficulty);
-        rules.forEach((name, value) -> setRule(world, name, value));
+        rules.values().forEach(setting -> setRule(world, setting));
     }
 
-    private static void addRules(Map<String, Object> rules, ConfigurationSection profile) {
+    private static void addRules(Map<String, WorldGameRules.Setting> rules, ConfigurationSection profile) {
         if (profile == null) return;
         var configured = profile.getConfigurationSection("gamerules");
-        if (configured != null) configured.getValues(false).forEach((name, value) -> {
-            if ("inherit".equals(value)) rules.remove(name);
-            else rules.put(name, value);
-        });
+        if (configured != null) WorldGameRules.merge(rules, configured.getValues(false));
     }
 
     private void setDifficulty(World world, String value) {
@@ -81,10 +78,11 @@ public final class OnServerLoaded implements Listener {
         }
     }
 
-    private void setRule(World world, String name, Object value) {
-        GameRule<?> rule = GameRule.getByName(name);
+    private void setRule(World world, WorldGameRules.Setting setting) {
+        GameRule<?> rule = setting.resolve();
+        Object value = setting.valueForServer();
         if (rule == null || !rule.getType().isInstance(value)) {
-            plugin.getLogger().warning("[World rules] Invalid gamerule " + name + " for " + world.getName());
+            plugin.getLogger().warning("[World rules] Invalid gamerule " + setting.configuredName() + " for " + world.getName());
             return;
         }
         applyRule(world, rule, value);
