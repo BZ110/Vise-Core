@@ -1,6 +1,7 @@
 package org.albi.core.modules.LavaRising;
 
 import org.albi.core.Core;
+import org.albi.core.gui.Messages;
 import org.albi.core.modules.Duels.DuelManager;
 import org.albi.core.modules.Duels.SchematicManager;
 import org.albi.core.modules.LavaRising.helpers.LavaRisingGameInstance;
@@ -64,6 +65,12 @@ public class LavaRisingManager extends Module {
     }
 
     public static void teleportToLobby(Player player) {
+        var spawn = (SerializableLocation) plugin.getData().get("lavaspawn");
+        var target = spawn == null ? null : spawn.convertToLocation();
+        if (target == null) {
+            Messages.send(player, "messages.lava-rising-listener.spawn-unavailable");
+            return;
+        }
         player.getInventory().clear();
 
 
@@ -71,7 +78,7 @@ public class LavaRisingManager extends Module {
              player.setGameMode(GameMode.SPECTATOR);
         else player.setGameMode(GameMode.ADVENTURE);
 
-        player.teleportAsync(((SerializableLocation) plugin.getData().get("lavaspawn")).convertToLocation());
+        player.teleportAsync(target);
         plugin.resetPlayer(player);
     }
 

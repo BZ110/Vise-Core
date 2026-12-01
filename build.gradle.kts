@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "org.albi"
-version = "0.0.31"
+version = "0.0.4"
 
 java {
     toolchain.languageVersion.set(JavaLanguageVersion.of(21))

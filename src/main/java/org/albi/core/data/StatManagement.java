@@ -230,6 +230,41 @@ public final class StatManagement {
         return INTERNAL.store.findRecentMatchPlayer(name.toLowerCase(Locale.ROOT));
     }
 
+    public record PlayerIdentity(UUID uuid, String name) {}
+    public record PlayerDirectory(List<PlayerIdentity> players, boolean available) {}
+    public record ProfileData(String name, MainPlayer main, PlayerStat stats) {}
+
+    /** Searches persisted rows without loading player state into the gameplay cache. Call off the server thread. */
+    public static PlayerDirectory searchPlayers(String prefix, UUID exact, UUID after, int limit) {
+        return INTERNAL.store.searchPlayers(prefix, exact, after, limit);
+    }
+
+    /** Uses the active profile or the same recovery sources as gameplay without creating a new player. */
+    public static ProfileData inspectPlayer(UUID id) {
+        StatStore store = INTERNAL.store;
+        MainPlayer main = INTERNAL.mainCache.get(id);
+        PlayerStat stats = INTERNAL.cache.get(id);
+        if (main == null) {
+            String json = store.profileJson(id, "main", false);
+            if (json != null) main = "{}".equals(json.strip()) ? new MainPlayer(id) : MainPlayer.fromJson(id, json);
+        }
+        if (stats == null) {
+            String json = store.profileJson(id, "stats", false);
+            if (json != null) stats = store.decodeStats(id, json);
+        }
+        if (main == null && stats == null) return null;
+        String name = getName(id);
+        if (name == null) {
+            var rows = store.searchPlayers("", id, null, 1).players();
+            if (!rows.isEmpty()) name = rows.getFirst().name();
+        }
+        return new ProfileData(name, main, stats);
+    }
+
+    public static List<RankedMatchRecord> matchSummaries(UUID player, int limit) {
+        return INTERNAL.store.loadRecent(player, limit, true);
+    }
+
 
     /*────────────────── internal glue ──────────────────*/
     private static final class INTERNAL {
@@ -474,8 +509,11 @@ public final class StatManagement {
         }
 
         PlayerStat load(UUID id) {
+            return decodeStats(id, loadProfileJson(id, "stats"));
+        }
+
+        PlayerStat decodeStats(UUID id, String json) {
             var stats = new PlayerStat(id);
-            String json = loadProfileJson(id, "stats");
             if (json != null) {
                 Map<String, Stat> loaded = G.fromJson(json, MAP);
                 if (loaded != null) {
@@ -488,25 +526,33 @@ public final class StatManagement {
         }
 
         private String loadProfileJson(UUID id, String column) {
+            return profileJson(id, column, true);
+        }
+
+        private String profileJson(UUID id, String column, boolean remember) {
             String key = column + ":" + id;
             var pending = journal.latest(key);
-            if (pending != null) return remember(column, id, new RecoveryJournal.Profile(pending.json()));
+            if (pending != null) return trackProfile(column, id, pending.json(), remember);
             if (sqlReady) {
                 try {
-                    return remember(column, id, new RecoveryJournal.Profile(loadSqlProfile(id, column)));
+                    return trackProfile(column, id, loadSqlProfile(id, column), remember);
                 } catch (SQLException failure) {
                     noteSqlFailure(failure);
                 }
             }
             var asked = requests.latest(key);
-            if (asked != null) return remember(column, id, new RecoveryJournal.Profile(asked.json()));
+            if (asked != null) return trackProfile(column, id, asked.json(), remember);
             var local = journal.readProfile(column, id);
             if (local != null) {
-                bases.put(key, local);
+                if (remember) bases.put(key, local);
                 return local.json();
             }
             String remote = redis.withJedis(j -> j.get(key));
-            return remote == null ? null : remember(column, id, new RecoveryJournal.Profile(remote));
+            return remote == null ? null : trackProfile(column, id, remote, remember);
+        }
+
+        private String trackProfile(String column, UUID id, String json, boolean track) {
+            return track ? remember(column, id, new RecoveryJournal.Profile(json)) : json;
         }
 
         private String remember(String column, UUID id, RecoveryJournal.Profile profile) {
@@ -522,6 +568,16 @@ public final class StatManagement {
                 try (var result = statement.executeQuery()) {
                     return result.next() ? result.getString(1) : null;
                 }
+            }
+        }
+
+        private PlayerDirectory searchPlayers(String prefix, UUID exact, UUID after, int limit) {
+            if (!sqlReady) return new PlayerDirectory(List.of(), false);
+            try {
+                return new PlayerDirectory(PlayerDirectoryQuery.search(sql, storedNames, prefix, exact, after, limit), true);
+            } catch (SQLException failure) {
+                noteSqlFailure(failure);
+                return new PlayerDirectory(List.of(), false);
             }
         }
 
@@ -878,14 +934,23 @@ public final class StatManagement {
         }
 
         List<RankedMatchRecord> loadRecent(UUID playerId, int limit) {
+            return loadRecent(playerId, limit, false);
+        }
+
+        List<RankedMatchRecord> loadRecent(UUID playerId, int limit, boolean summary) {
             Map<String, RankedMatchRecord> matches = new HashMap<>();
             if (sqlReady) {
+                String columns = summary ? "JSON_REMOVE(data,'$.hits','$.pings1','$.pings2','$.snapshots','$.clicks1','$.clicks2')" : "data";
+                String where = playerId == null ? "" : " WHERE player1=? OR player2=?";
                 try (var connection = sql.getConnection();
                      var query = connection.prepareStatement(
-                             "SELECT data FROM ranked_matches WHERE player1=? OR player2=? ORDER BY created_at DESC LIMIT ?")) {
-                    query.setString(1, playerId.toString());
-                    query.setString(2, playerId.toString());
-                    query.setInt(3, limit);
+                             "SELECT " + columns + " FROM ranked_matches" + where + " ORDER BY created_at DESC, uuid DESC LIMIT ?")) {
+                    int parameter = 1;
+                    if (playerId != null) {
+                        query.setString(parameter++, playerId.toString());
+                        query.setString(parameter++, playerId.toString());
+                    }
+                    query.setInt(parameter, limit);
                     try (var rows = query.executeQuery()) {
                         while (rows.next()) {
                             var match = G.fromJson(rows.getString(1), RankedMatchRecord.class);
@@ -899,11 +964,12 @@ public final class StatManagement {
             for (var write : journal.pending()) {
                 if (!write.type().equals("match")) continue;
                 var match = G.fromJson(write.json(), RankedMatchRecord.class);
-                if (playerId.equals(match.getPlayer1()) || playerId.equals(match.getPlayer2())) {
+                if (playerId == null || playerId.equals(match.getPlayer1()) || playerId.equals(match.getPlayer2())) {
                     matches.putIfAbsent(match.getMatchId(), match);
                 }
             }
-            return matches.values().stream().sorted(Comparator.comparingLong(RankedMatchRecord::getStartTime).reversed())
+            return matches.values().stream().sorted(Comparator.comparingLong(RankedMatchRecord::getStartTime)
+                            .thenComparing(RankedMatchRecord::getMatchId).reversed())
                     .limit(Math.max(0, limit)).toList();
         }
 

@@ -12,6 +12,23 @@ max_entities: 30
 c_worlds: []
 ffa_worlds: []
 
+# Vise Core dashboard. Reserve one extra TCP port for HTTPS. See README.md for setup.
+# IMPORTANT: Replace your initial dashboard password on the first sign-in.
+# Find it in plugins/Core/dashboard/initial-password.txt. Keep that file private.
+dashboard:
+  enabled: false
+  bind_address: "0.0.0.0" # Use 127.0.0.1 if you only need local access.
+  port: 8443
+  domain: "" # Optional hostname, without a scheme or port. Required with the Cloudflare proxy.
+  cloudflare_proxy: false # Requires dashboard/cloudflare-ips.txt with Cloudflare's IPv4 and IPv6 ranges.
+  keystore_file: "tls.p12" # Relative to plugins/Core/dashboard/ (or an absolute path).
+  keystore_password: "" # TLS keystore only. VISE_DASHBOARD_KEYSTORE_PASSWORD takes precedence.
+  api:
+    keys: {} # Named entries with sha256 and scopes: [read], [manage], or [act]. See the API guide.
+  network:
+    enabled: false # Allow dashboard peers on your trusted Redis to request live snapshots, including player names and UUIDs.
+    namespace: "default" # Use the same value on participating servers and a unique value per network.
+
 lobby:
   join:
     teleport: true
@@ -123,6 +140,13 @@ storage:
   # EXPERIMENTAL. Not recommended as a Redis substitute. Workable for smaller servers without Redis.
   # Stores kit share codes and current server heartbeats in vise_shared_keys.
   experimental_sql_shared_state: false
+
+# Configuration data previously stored in data.dat. Existing files stay active until migrated.
+data-storage:
+  shared-state: false # true uses vise_data_shared for all participating servers on this MySQL host.
+  server-id: "" # Individual mode uses vise_data_individual_<id>. Blank uses region and id_number.
+  backup-interval-minutes: 60
+  backup-count: 24 # Keep the most recent automatic and manual snapshots on each Paper host.
 
 modules:
   Duels: true

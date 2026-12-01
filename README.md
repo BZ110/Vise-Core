@@ -67,10 +67,12 @@ Scale a single instance with schematic slots or Polar world copies, or run a fle
 - [Profiles, statistics, and cosmetics](#profiles-statistics-and-cosmetics)
 - [Friends, chat, and Discord](#friends-chat-and-discord)
 - [Combat fixes and server operations](#combat-fixes-and-server-operations)
+  - [Web dashboard](#web-dashboard)
 - [Configuration, data, and upgrades](#configuration-data-and-upgrades)
   - [Translating messages with lang.yml](#translating-messages-with-langyml)
   - [Building menus with gui.yml](#building-menus-with-guiyml)
   - [Help Me Please storage failsafes](#help-me-please)
+- [Vise Core API](#vise-core-api)
 - [Codebase map](#codebase-map)
 - [PlaceholderAPI reference](#placeholderapi-reference)
 - [Command and permission reference](#command-and-permission-reference)
@@ -633,6 +635,54 @@ Gameplay listeners reset player state at key transitions, use world-local death 
 
 `autorestart.enabled` starts a countdown on server startup using `autorestart.interval_hours`. The bundled default is off. Staff can use `/autorestart time` or `status` to see the countdown, `set <duration>` to schedule a shutdown, `cancel` to clear it, or `now` for the delay in `autorestart.now_delay_seconds`. Durations can use units such as `30m` or `10s`. Use `autorestart.warning_seconds` to choose the warning milestones. A server panel, service manager, or other supervisor launches Paper again after Core shuts it down.
 
+### Web dashboard
+
+Vise Core can host a password-protected operations console on one additional TCP port. The listener is off by default. It serves HTTPS on the port your host allocates, even when that port differs from the one visitors see through Cloudflare.
+
+- **Overview and Players** show Paper tick rate, JVM heap, world counts, the local ranked queue, and the current players with their UUID, world, game mode, and ping.
+- **Profiles and Ranked** show persisted player progression and game statistics, overall and per-kit Elo, placements, leaderboard standings, and retained ranked matches. Search the player directory by name prefix or UUID, or open a profile directly from the roster or standings.
+- **Servers and Redis** show the existing network heartbeats and Redis connectivity. The Redis view lists memory, clients, replication, and operation counters when the configured connection has `INFO` access.
+- **Gameplay and Operations** show running modules, duel kits, and duel arenas. Operators can reload `lang.yml` and `gui.yml` or send a plain-text announcement to players on the local instance.
+- **Data and Settings** let operators edit lobby and Lava Rising spawn coordinates, travel destinations, duel rules, arena availability, FFA rules, and custom-kit menu slots. Settings also includes MySQL migration, manual backups, theme, and refresh preferences.
+- **Search** looks across local players, any loaded peer rosters, servers, worlds, modules, kits, and arenas. Search with text or fields such as `type:player world:lobby`, then open the matching row. The table headers sort the current results.
+
+To request live snapshots from other instances, enable `dashboard.network.enabled` on each participating instance, set the same `dashboard.network.namespace`, and connect them to the same trusted Redis. Each server needs a unique `region` and `id_number` combination. In **Servers**, select a peer and choose **Request snapshot** to see its current roster and health. This exchanges short-lived requests and reports through Redis using the existing Redis connection. The reports include player names and UUIDs. Use a separate namespace for each network and grant dashboard access to its operators. Instances publishing ordinary Core heartbeats still appear in the directory when they have yet to enable dashboard peer contact.
+
+#### Enable the dashboard
+
+1. Start Paper once so Core provisions `plugins/Core/dashboard/initial-password.txt`. Keep this file private. Vise Core creates it with owner-only permissions on POSIX filesystems. Restrict access to the dashboard directory on hosts that use inherited permissions.
+2. Allocate or forward one available TCP port to Paper. Set `dashboard.enabled: true`, `dashboard.port` to that port, and `dashboard.bind_address` to the address Paper should listen on. Use `127.0.0.1` for local-only access or `0.0.0.0` to accept IPv4 connections on any interface. Copy the `dashboard` section from the bundled `config.yml` if you're upgrading.
+3. Put a PKCS#12 keystore containing your TLS certificate and private key at `plugins/Core/dashboard/tls.p12`. Set `VISE_DASHBOARD_KEYSTORE_PASSWORD` in the Paper environment, or set `dashboard.keystore_password` in `config.yml` if your host lacks environment settings. Use a separate password for the keystore and restrict access to the keystore and configuration. Restart Paper after replacing the certificate or changing dashboard settings.
+4. Open `https://HOST:PORT` for direct access or the proxied URL below. Sign in with the initial password and replace it with a unique password of at least 16 characters. Core stores a salted PBKDF2-HMAC-SHA-256 verifier for the new password and deletes the initial password file.
+
+The fifth failed sign-in locks the client IP for one hour. A successful sign-in clears earlier failures for that IP. Sessions expire after eight hours. Restarting Paper clears sessions and IP lockouts. To recover a lost password, stop Paper, remove `dashboard/password.verifier` and `dashboard/initial-password.txt` if present from the Core data directory, then start Paper to generate a new initial password.
+
+For direct access, use a certificate trusted by your browser with a subject alternative name matching the hostname or IP in your URL. Set `dashboard.domain` to your hostname if you want Core to accept requests only for that name. For a domain certificate from Let's Encrypt, use DNS-01 validation so certificate issuance and renewal require no second listening port. Export the renewed certificate, chain, and key to the dashboard keystore, then restart Paper. [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/)
+
+```sh
+umask 077
+openssl pkcs12 -export -in cert.pem -certfile chain.pem -inkey privkey.pem \
+  -out plugins/Core/dashboard/tls.p12
+```
+
+#### Use a domain with the Cloudflare proxy
+
+1. Create a proxied `A` or `AAAA` record for `dashboard.example.com` pointing at the Paper host. Set `dashboard.domain: "dashboard.example.com"` and `dashboard.cloudflare_proxy: true`. Use an `AAAA` record only if Paper listens on a reachable IPv6 address. [Cloudflare proxy status](https://developers.cloudflare.com/dns/proxy-status/)
+2. Set Cloudflare's SSL/TLS mode to **Full (strict)** for the dashboard. Install a publicly trusted certificate or create a **Cloudflare Origin CA** certificate for the dashboard hostname from **SSL/TLS → Origin Server**. To package the Origin CA files, use the command above with `-in origin.pem -inkey origin.key` and omit `-certfile chain.pem`. Enable HTTPS redirects at Cloudflare for the dashboard hostname. [Full (strict) mode](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/) · [Origin CA certificates](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/)
+3. If your allocated port is different from 443, create an **Origin Rule** that matches `http.host eq "dashboard.example.com"` and sets **Destination port** to `dashboard.port`, for example `8443`. Leave the Host header unchanged. Visitors can then use `https://dashboard.example.com` while Cloudflare connects to the one allocated port. [Cloudflare destination port overrides](https://developers.cloudflare.com/rules/origin-rules/examples/change-port/)
+4. Copy Cloudflare's current IPv4 and IPv6 ranges into `plugins/Core/dashboard/cloudflare-ips.txt`, one CIDR per line. Allow those same ranges on the dashboard port in your host firewall and deny other sources on that port. Core requires the TCP connection to come from a listed address before using Cloudflare's `CF-Connecting-IP` for the lockout. Keep both lists current and restart Paper after updating the file. Preserve Cloudflare's `CF-Connecting-IP` and `X-Forwarded-Proto` headers. [Cloudflare IP ranges](https://www.cloudflare.com/ips/) · [Cloudflare request headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/)
+
+### Plugin data storage and backups
+
+Fresh installations store gameplay configuration in MySQL. Existing installations with `plugins/Core/data.dat` stay in file mode until you choose **Settings → Migrate to MySQL** in the dashboard. Player profiles, statistics, and ranked matches continue to use the database configured under `mysql.database`.
+
+- Set `data-storage.shared-state: true` on servers that should use `vise_data_shared` on the same MySQL host. Use matching world names and put the required maps and schematics on each participating Paper server. A server applies changes to locations and menu data as it syncs. Restart peers to apply updates to duel, FFA, or Lava Rising records those modules have loaded into memory.
+- Set `data-storage.shared-state: false` for `vise_data_individual_<id>`. The `data-storage.server-id` defaults to the lowercase `region-id_number`, such as `eu-1`. Set the scope and ID before starting a fresh installation or migrating. Core records the active schema in `plugins/Core/plugin-data.mysql` to detect accidental changes to the target on a later restart.
+- Create the target schema or give the configured MySQL user permission to create it. That user needs access to create `plugin_data` and read and write its contents. If a first-time SQL setup cannot reach its database, Core stops startup so it cannot initialize gameplay with empty data. After a successful connection, Core can start from its local recovery snapshot and replay pending writes when MySQL returns.
+- Migration keeps `data.dat` and saves a pre-migration copy in `plugins/Core/data-backups/`. It adds missing records to the MySQL target and stops if an existing record has conflicting data. Independent edits by shared peers can be saved together. Conflicting edits to the same entry leave the database value intact and keep the local snapshot for recovery.
+- When moving an existing fleet into shared mode, migrate the server with the authoritative data before starting new peers on the shared schema. Review each peer's legacy data before migrating it into a populated shared schema.
+- Core keeps the most recent 24 snapshots by default and takes one every 60 minutes. Use `data-storage.backup-count`, `data-storage.backup-interval-minutes`, or **Settings → Create backup** to control this. Pre-migration and conflict copies are retained separately. To inspect or recover a snapshot, copy it to `plugins/Core/data.dat` in a separate Paper installation and use a distinct server ID before migrating the recovered data. Back up the MySQL schema separately for recovery of a shared database as a whole.
+
 ## Configuration, data, and upgrades
 
 ### Main configuration reference
@@ -940,7 +990,7 @@ flowchart LR
 
 | Where | Data |
 | --- | --- |
-| `plugins/Core/data.dat` | Local plugin data, including spawn points, menu destinations, arenas, public kit definitions, categories, and event setup. Core writes the file through a temporary file when saving on shutdown. If the file cannot be read during startup, Core disables itself so an operator can recover the file. |
+| MySQL `plugin_data` or legacy `plugins/Core/data.dat` | Spawn points, menu destinations, arenas, public kit definitions, categories, and event setup. [Plugin data storage and backups](#plugin-data-storage-and-backups) |
 | MySQL | `player_stats` stores player profiles, statistics, and the last known player name. `ranked_matches` stores match history and telemetry. The optional Discord module stores completed account links in `player_discord_links`. |
 | MySQL shared state (experimental) | `vise_shared_keys` stores temporary kit codes, their payloads, and the latest server heartbeats. Expired rows are cleaned up in the background. |
 | MySQL recovery | `vise_recovery_receipts` records completed recovery writes. `vise_redis_relay` temporarily holds typed Redis publication requests. |
@@ -986,6 +1036,75 @@ The repository includes the Gradle Wrapper, a pinned GitHub Actions workflow, bu
 | Two waiting players never match | Check the kit and ranked Elo range, player eligibility, and available arenas. For global queues, check the namespace, registered proxy IDs, pool maps, ping limits, and the `[Matchmaking]` Redis status. Standalone queues match within one Paper instance. |
 | A server is online but missing in travel | Check `/health <server>`, the latest Redis heartbeat, `region` and `id_number`, and the corresponding proxy registry entry. |
 | A report link fails to load | Verify the record still exists, run `/rankedreport <match_id>` to create the file, and check how your external host serves `ranked.report_url_template`. |
+
+## Vise Core API
+
+Both APIs expose version 1 of the same service. They cover server and world health, peer discovery, player profiles, leaderboards, ranked matches and telemetry, gameplay catalogs, plugin data, and supported operations. See [ViseApi.java](src/main/java/org/albi/core/api/ViseApi.java) for the response records and action enums.
+
+### HTTPS API
+
+Enable the [web dashboard](#web-dashboard) to serve `/api/v1` on its HTTPS port. Signed-in dashboard sessions can read the API. Integrations use bearer tokens. Generate a different key for each client and store only its SHA-256 digest in `config.yml`.
+
+```sh
+vise_api_token=$(openssl rand -hex 32)
+printf '%s' "$vise_api_token" | openssl dgst -sha256
+```
+
+```yaml
+dashboard:
+  api:
+    keys:
+      metrics:
+        sha256: "paste the 64-character digest here"
+        scopes: [read]
+```
+
+Restart Paper after adding or removing a key. `read` grants access to staff-facing records, including private player statistics. `manage` grants server operations and edits to plugin data. `act` runs the listed gameplay actions as a specified local online player, subject to that player's permissions and the normal plugin rules. List each scope the integration needs.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$vise_api_token" |
+  curl --fail-with-body --header @- 'https://dashboard.example.com/api/v1/players?q=Alex&limit=10'
+```
+
+| Method and path below `/api/v1` | Scope | Response or request |
+| --- | --- | --- |
+| `GET /` | `read` | API version and available resources. |
+| `GET /server`, `GET /servers` | `read` | Local server, roster, worlds, module status, and peer heartbeats. Players on the roster are local to this instance. |
+| `GET /players` | `read` | Online and persisted players. Use `q` for a name prefix or UUID. Pass `next` as `after` to continue the UUID-ordered listing. `persistentAvailable` signals whether the saved directory was queried. |
+| `GET /players/{uuid}` | `read` | Progression, cosmetics, preferences, regular and FFA stats, ranked ratings, and local activity and party when available. |
+| `GET /leaderboards` | `read` | Overall ranked Elo using `metric=rating`. Use `game` and `metric=kills`, `deaths`, `wins`, `streak`, `rounds`, or `time` for standard game boards. |
+| `GET /ranked`, `GET /ranked/matches` | `read` | Ranking rules, local queue count, and recent retained matches. Filter the matches by `player` UUID. |
+| `GET /ranked/matches/{id}` | `read` | Match result, Elo changes, aggregate telemetry, and any recorded flag. |
+| `GET /ranked/matches/{id}/telemetry` | `read` | Use `stream=hits`, `player1_ping`, `player2_ping`, `player1_clicks`, `player2_clicks`, or `positions`. Pass `next` as `offset` to continue; `columns` names the numeric values in each point. |
+| `GET /gameplay` | `read` | Duel kits and arenas, FFA setups, Lava Rising, custom-kit categories, parties, tournaments, destinations, practice presets, death effects, and active combat fixes. |
+| `GET /storage`, `GET /data` | `read` | Backend status, backup metadata, and editable data records with their current versions. |
+| `GET /actions` | `read` | Supported server and player action names. |
+| `POST /actions/announce` | `manage` | JSON body with `message`, up to 200 characters. Sends to players on this instance. |
+| `POST /actions/reload-interface`, `POST /actions/backup-data`, `POST /actions/migrate-data` | `manage` | Reload language and menu files, back up plugin data, or migrate legacy storage. |
+| `POST /actions/edit-data` | `manage` | JSON body with `id`, `version`, and `fields` from `GET /data`. Conflicting or stale edits require review. |
+| `POST /players/{uuid}/actions` | `act` | JSON body with `action` and an optional `target` name or share code, depending on the action. `dispatched` reports command dispatch. Some actions open an in-game menu or require the player's normal confirmation. |
+
+List endpoints accept `limit` from 1 to 100, with a default of 25. Timestamps use Unix milliseconds and durations such as profile play time use seconds. Error responses return an `error` string with the appropriate HTTP status. Match history follows `ranked.history_expiry_days`. Tokens are for the stable `/api/v1` API; the console has separate internal routes for its session and peer report controls.
+
+### Java API
+
+Compile against the Vise Core plugin JAR and add `depend: [Core]` in your `plugin.yml`, or `softdepend: [Core]` if you handle a missing service. Use `compileOnly` so both plugins share the same API classes at runtime.
+
+```java
+import org.albi.core.api.ViseApi;
+
+ViseApi api = getServer().getServicesManager().load(ViseApi.class);
+if (api != null) {
+    api.player(playerId).thenAccept(profile -> {
+        if (profile != null) getLogger().info("Level " + profile.level());
+    }).exceptionally(error -> {
+        getLogger().warning("Could not read the Vise Core profile.");
+        return null;
+    });
+}
+```
+
+The methods return `CompletableFuture`. Keep calls asynchronous and schedule any Bukkit work in your completion handler on the Paper thread. `player`, `match`, and `telemetry` return `null` for unavailable records. The Java API is available with the dashboard disabled.
 
 ## Codebase map
 

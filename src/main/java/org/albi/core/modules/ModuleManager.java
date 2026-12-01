@@ -13,16 +13,20 @@ import org.albi.core.modules.Party.PartyManager;
 import org.albi.core.modules.Tournaments.TournamentManager;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 public final class ModuleManager {
     private static final Map<Class<? extends Module>, Module> registry = new HashMap<>();
+    private static final Set<String> running = new HashSet<>();
 
     private ModuleManager() {}
 
     public static void initializeModules(Core plugin) {
         registry.clear();
+        running.clear();
         boolean hasWorldEdit = plugin.getServer().getPluginManager().isPluginEnabled("FastAsyncWorldEdit")
                 || plugin.getServer().getPluginManager().isPluginEnabled("WorldEdit");
 
@@ -53,6 +57,7 @@ public final class ModuleManager {
         Module module = moduleFactory.get();
         module.init();
         registry.put(module.getClass(), module);
+        running.add(name);
         plugin.getLogger().info("Enabled module " + name + ".");
         return true;
     }
@@ -60,5 +65,9 @@ public final class ModuleManager {
     /** Returns the running module or null when its configuration or dependencies disable it. */
     public static <T extends Module> T getModule(Class<T> type) {
         return type.cast(registry.get(type));
+    }
+
+    public static boolean isRunning(String name) {
+        return running.contains(name);
     }
 }

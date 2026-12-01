@@ -516,6 +516,14 @@ public final class MainPlayer {
         return kitRankedStats.computeIfAbsent(kitName.toLowerCase(Locale.ROOT), k -> new RankedStats());
     }
 
+    public synchronized Set<String> rankedKitNames() {
+        return Set.copyOf(kitRankedStats.keySet());
+    }
+
+    public synchronized Set<String> ffaKitNames() {
+        return Set.copyOf(ffaStats.keySet());
+    }
+
     public synchronized void markRankedDirty() {
         this.revision++;
     }

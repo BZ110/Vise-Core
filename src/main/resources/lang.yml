@@ -514,6 +514,7 @@ messages:
     your-queued-match-is-already-being-prepared: "&eYour queued match is already being prepared."
   goto-command:
     no-goto-points-saved: "&cNo goto points saved."
+    destination-unavailable: "&cThat destination's world is unavailable on this server."
   health-command:
     arch: "{1} • Arch: {2}{3}"
     cores: "{1} • Cores: {2}{3}"
@@ -569,6 +570,7 @@ messages:
     survive-as-long-as-you-can: "{1}Survive as long as you can"
     victory: "{1}VICTORY"
   lava-rising-listener:
+    spawn-unavailable: "&cThe Lava Rising spawn is unavailable on this server."
     that-can-t-be-broken: That can't be broken.
     you-are-eliminated-spectator-mode-enabled: "&cYou are eliminated! Spectator mode enabled."
   leaderboard-command:

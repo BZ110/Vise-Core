@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vise Core Console</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/console.js" defer></script>
+</head>
+<body class="console-body">
+  <a class="skip-link" href="#workspace">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#overview">Vise Core</a>
+    <form id="search" class="global-search" role="search">
+      <label class="sr-only" for="search-input">Search the console</label>
+      <input id="search-input" type="search" placeholder="Search players, servers, kits…" maxlength="160">
+      <kbd>Ctrl K</kbd>
+      <button type="submit">Search</button>
+    </form>
+    <form method="post" action="/logout"><button type="submit" class="signout">Sign out</button></form>
+  </header>
+  <aside class="sidebar">
+    <div class="instance">
+      <span class="instance-label">Console instance</span>
+      <strong id="instance-name">Vise Core</strong>
+      <code id="instance-id"></code>
+    </div>
+    <nav aria-label="Console">
+      <a href="#overview" data-view="overview"><span aria-hidden="true">⊞</span>Overview</a>
+      <a href="#players" data-view="players"><span aria-hidden="true">♙</span>Players</a>
+      <a href="#profiles" data-view="profiles"><span aria-hidden="true">▧</span>Profiles</a>
+      <a href="#ranked" data-view="ranked"><span aria-hidden="true">♜</span>Ranked</a>
+      <a href="#servers" data-view="servers"><span aria-hidden="true">⌘</span>Servers</a>
+      <a href="#redis" data-view="redis"><span aria-hidden="true">▤</span>Redis</a>
+      <a href="#gameplay" data-view="gameplay"><span aria-hidden="true">◇</span>Gameplay</a>
+      <a href="#data" data-view="data"><span aria-hidden="true">▥</span>Data</a>
+      <a href="#operations" data-view="operations"><span aria-hidden="true">⊙</span>Operations</a>
+      <a href="#settings" data-view="settings"><span aria-hidden="true">⚙</span>Settings</a>
+    </nav>
+    <p id="source-label" class="source" hidden></p>
+  </aside>
+  <main id="workspace" tabindex="-1">
+    <div class="view-heading">
+      <div><h1 id="heading">Overview</h1><p id="subtitle">Loading console data…</p></div>
+      <button type="button" id="refresh" class="button">Refresh</button>
+    </div>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <div id="filter" class="view-filter" hidden>
+      <label for="filter-input">Filter rows</label>
+      <input id="filter-input" type="search" placeholder="Filter displayed rows" maxlength="160">
+    </div>
+    <div id="content"></div>
+  </main>
+</body>
+</html>

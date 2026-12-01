@@ -1,6 +1,9 @@
 package org.albi.core;
 
 import com.samjakob.spigui.SpiGUI;
+import org.albi.core.api.PaperViseApi;
+import org.albi.core.api.ViseApi;
+import org.albi.core.dashboard.DashboardServer;
 import org.albi.core.data.*;
 import org.albi.core.gui.GuiService;
 import org.albi.core.gui.LobbyHotbar;
@@ -33,16 +36,13 @@ import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.plugin.ServicePriority;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
-import java.io.*;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
-import java.util.logging.Level;
 import java.util.*;
 
 public final class Core extends JavaPlugin {
@@ -51,7 +51,7 @@ public final class Core extends JavaPlugin {
     private static Cache cache = new Cache();
     private final InterfaceFiles interfaceFiles = new InterfaceFiles(this);
     private final LangAPI messageAPI = new LangAPI(this, interfaceFiles);
-    private static Data data = new Data();
+    private PluginDataStorage pluginData;
     private SpiGUI spiGUI;
     private GuiService menus;
     private LobbyHotbar lobbyHotbar;
@@ -65,6 +65,8 @@ public final class Core extends JavaPlugin {
     private org.albi.core.commands.DeathEffectsGUI deathEffectsGUI;
     private org.albi.core.managers.tiers.TierManager tierManager;
     private org.albi.core.util.AutoRestartService autoRestartService;
+    private DashboardServer dashboard;
+    private PaperViseApi api;
     private volatile org.albi.core.events.GlobalChatRedisListener globalChatRedisListener;
 
     public volatile int playersInDuel = 0;
@@ -78,10 +80,6 @@ public final class Core extends JavaPlugin {
         KitSafety.configure(getConfig());
         RankedRules.configure(getConfig());
         loadInterfaceFiles(true);
-        if (!loadLocalData()) {
-            getServer().getPluginManager().disablePlugin(this);
-            return;
-        }
 
         // Commands and background jobs depend on storage, so start it before registering either.
         try {
@@ -93,6 +91,15 @@ public final class Core extends JavaPlugin {
         } catch (RuntimeException e) {
             getLogger().severe("Storage startup failed (" + e.getClass().getSimpleName()
                     + "). Check your MySQL connection, credentials and permissions.");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
+        try {
+            pluginData = new PluginDataStorage(this);
+        } catch (Exception e) {
+            getLogger().severe("Could not open plugin data. " + PluginDataStorage.describe(e));
+            StatManagement.shutdown();
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -119,6 +126,7 @@ public final class Core extends JavaPlugin {
         }
         getCommand("deatheffects").setExecutor(new org.albi.core.commands.DeathEffectsCommand(this));
         ModuleManager.initializeModules(this);
+        pluginData.start();
 
         autoRestartService = new org.albi.core.util.AutoRestartService(this);
         autoRestartService.start();
@@ -141,24 +149,10 @@ public final class Core extends JavaPlugin {
             }));
         }
         Bukkit.getScheduler().runTaskTimer(this, this::trackPlayerTime, 20L, 20L);
+        api = new PaperViseApi(this);
+        getServer().getServicesManager().register(ViseApi.class, api, this, ServicePriority.Normal);
+        dashboard = DashboardServer.start(this);
         getLogger().info("Vise Core enabled.");
-    }
-
-    private boolean loadLocalData() {
-        File dataFile = new File(getDataFolder(), "data.dat");
-        data = new Data();
-        if (!dataFile.exists()) return true;
-
-        try (ObjectInputStream input = new ObjectInputStream(new FileInputStream(dataFile))) {
-            if (!(input.readObject() instanceof Data savedData)) {
-                throw new IOException("Unexpected data type in data.dat");
-            }
-            data = savedData;
-            return true;
-        } catch (IOException | ClassNotFoundException e) {
-            getLogger().log(Level.SEVERE, "Could not load data.dat. Check the file or restore a backup.", e);
-            return false;
-        }
     }
 
     private void trackPlayerTime() {
@@ -177,37 +171,22 @@ public final class Core extends JavaPlugin {
     public void onDisable() {
         if (instance != this) return;
         try {
+            if (dashboard != null) dashboard.close();
+            if (api != null) {
+                getServer().getServicesManager().unregister(ViseApi.class, api);
+                api.close();
+            }
             DuelManager.shutdownMatchmaking();
             Manager.shutdown(this);
             if (globalChatRedisListener != null) globalChatRedisListener.stop();
 
-            saveLocalData();
         } finally {
-            StatManagement.shutdown();
-            instance = null;
-        }
-    }
-
-    private void saveLocalData() {
-        var directory = getDataFolder().toPath();
-        var target = directory.resolve("data.dat");
-        try {
-            Files.createDirectories(directory);
-            var temporary = Files.createTempFile(directory, "data-", ".tmp");
             try {
-                try (ObjectOutputStream output = new ObjectOutputStream(Files.newOutputStream(temporary))) {
-                    output.writeObject(data);
-                }
-                try {
-                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+                pluginData.close();
             } finally {
-                Files.deleteIfExists(temporary);
+                StatManagement.shutdown();
+                instance = null;
             }
-        } catch (IOException e) {
-            getLogger().log(Level.SEVERE, "Could not save data.dat.", e);
         }
     }
 
@@ -224,7 +203,15 @@ public final class Core extends JavaPlugin {
     }
 
     public Data getData() {
-        return data;
+        return pluginData.data();
+    }
+
+    public PluginDataStorage getPluginDataStorage() {
+        return pluginData;
+    }
+
+    public ViseApi getViseApi() {
+        return api;
     }
 
     public Cache getCache() {
@@ -292,8 +279,9 @@ public final class Core extends JavaPlugin {
         SerializableLocation spawnSerialized = (SerializableLocation) getData().get("spawn");
         ExtendedPlayer ep = getExtendedPlayer(player);
         CompletableFuture<Boolean> teleport = CompletableFuture.completedFuture(true);
-        if (spawnSerialized != null) {
-            teleport = player.teleportAsync(spawnSerialized.convertToLocation());
+        var spawn = spawnSerialized == null ? null : spawnSerialized.convertToLocation();
+        if (spawn != null) {
+            teleport = player.teleportAsync(spawn);
 
             if (ep != null && ep.isHideLobbyPlayers()) {
                 for (Player other : Bukkit.getOnlinePlayers()) {

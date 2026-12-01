@@ -55,8 +55,13 @@ public class GotoCommand extends BaseCommand {
 
             if (loc != null && icon != null) {
                 menu.setButton(i, new SGButton(icon.convertToItem()).withListener((InventoryClickEvent e) -> {
+                    var target = loc.convertToLocation();
+                    if (target == null) {
+                        Messages.send(player, "messages.goto-command.destination-unavailable");
+                        return;
+                    }
                     player.closeInventory();
-                    player.teleportAsync(loc.convertToLocation());
+                    player.teleportAsync(target);
                 }));
             }
         }
